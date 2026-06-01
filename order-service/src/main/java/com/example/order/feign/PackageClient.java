@@ -1,5 +1,6 @@
 package com.example.order.feign;
 
+import com.example.order.dto.PackageDTO;
 import org.springframework.cloud.openfeign.FeignClient;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -10,6 +11,9 @@ import java.util.Map;
 public interface PackageClient {
 
     @GetMapping("/api/packages/{id}")
-    Map<String, Object> getPackageById(@PathVariable("id") Long id);
+    PackageDTO getPackageById(@PathVariable("id") Long id);
+
+    @GetMapping("/api/packages/{id}/availability")
+    Map<String, Boolean> getPackageAvailability(@PathVariable("id") Long id);
 
 }

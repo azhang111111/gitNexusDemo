@@ -12,3 +12,9 @@ feign:
       default:
         connectTimeout: 5000
         readTimeout: 5000
+
+# 用户购买资格配置
+eligibility:
+  whitelist-user-ids:
+  blacklist-user-ids:
+  max-purchases-per-user: 5

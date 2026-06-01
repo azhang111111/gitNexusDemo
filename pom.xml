@@ -21,6 +21,12 @@
     <modules>
         <module>order-service</module>
         <module>package-service</module>
+        <module>mall-service</module>
+        <module>payment-service</module>
+        <module>user-service</module>
+        <module>post-service</module>
+        <module>interaction-service</module>
+        <module>social-service</module>
     </modules>
 
     <properties>

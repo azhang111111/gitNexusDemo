@@ -13,6 +13,10 @@ public class ServicePackage {
 
     private Long id;
 
+    private String packageId;
+
+    private String offeringId;
+
     private String name;
 
     private String description;

@@ -1,5 +1,8 @@
 package com.example.order.service;
 
+import com.example.order.config.EligibilityConfig;
+import com.example.order.dto.EligibilityResponse;
+import com.example.order.dto.PackageDTO;
 import com.example.order.entity.Order;
 import com.example.order.feign.PackageClient;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -19,7 +22,10 @@ public class OrderService {
     @Autowired
     private PackageClient packageClient;
 
-    private final AtomicLong idGenerator = new AtomicLong(1);
+    @Autowired
+    private EligibilityConfig eligibilityConfig;
+
+    private final AtomicLong idGenerator = new AtomicLong(4);
     private final Map<Long, Order> orderMap = new ConcurrentHashMap<>();
 
     public OrderService() {
@@ -54,13 +60,23 @@ public class OrderService {
         return result;
     }
 
+    public List<Order> getOrdersByStatus(Integer status) {
+        List<Order> result = new ArrayList<>();
+        for (Order order : orderMap.values()) {
+            if (order.getStatus().equals(status)) {
+                result.add(order);
+            }
+        }
+        return result;
+    }
+
     public Order createOrder(Long userId, Long packageId) {
-        Map<String, Object> packageInfo = packageClient.getPackageById(packageId);
-        if (packageInfo == null || packageInfo.isEmpty()) {
+        PackageDTO packageInfo = packageClient.getPackageById(packageId);
+        if (packageInfo == null) {
             throw new RuntimeException("套餐包不存在");
         }
 
-        BigDecimal price = new BigDecimal(packageInfo.get("price").toString());
+        BigDecimal price = packageInfo.getPrice();
         LocalDateTime now = LocalDateTime.now();
         Long id = idGenerator.getAndIncrement();
         String orderNo = "ORD" + System.currentTimeMillis();
@@ -77,6 +93,73 @@ public class OrderService {
         order.setStatus(status);
         order.setUpdateTime(LocalDateTime.now());
         return order;
+    }
+
+    public EligibilityResponse checkPurchaseEligibility(Long userId, Long packageId) {
+        // 1. Check package exists and is available
+        PackageDTO packageInfo;
+        try {
+            Map<String, Boolean> availability = packageClient.getPackageAvailability(packageId);
+            if (availability == null || !Boolean.TRUE.equals(availability.get("available"))) {
+                return EligibilityResponse.deny("套餐不存在或已下架");
+            }
+            packageInfo = packageClient.getPackageById(packageId);
+        } catch (Exception e) {
+            return EligibilityResponse.deny("套餐不存在或已下架");
+        }
+
+        // 2. Check blacklist
+        if (eligibilityConfig.getBlacklistUserIds().contains(userId)) {
+            return EligibilityResponse.deny("用户无购买权限");
+        }
+
+        // 3. Check whitelist (if configured, user must be in it)
+        List<Long> whitelist = eligibilityConfig.getWhitelistUserIds();
+        if (!whitelist.isEmpty() && !whitelist.contains(userId)) {
+            return EligibilityResponse.deny("用户不在白名单中");
+        }
+
+        // 4. Check pending unpaid orders for the same package
+        for (Order order : orderMap.values()) {
+            if (order.getUserId().equals(userId)
+                    && order.getPackageId().equals(packageId)
+                    && order.getStatus().equals(0)) {
+                return EligibilityResponse.deny("存在待支付订单", packageInfo);
+            }
+        }
+
+        // 5. Check duplicate paid order for the same package
+        for (Order order : orderMap.values()) {
+            if (order.getUserId().equals(userId)
+                    && order.getPackageId().equals(packageId)
+                    && order.getStatus().equals(1)) {
+                return EligibilityResponse.deny("已购买过该套餐", packageInfo);
+            }
+        }
+
+        // 6. Check active subscription (any paid order still within validDays)
+        LocalDateTime now = LocalDateTime.now();
+        for (Order order : orderMap.values()) {
+            if (order.getUserId().equals(userId) && order.getStatus().equals(1)) {
+                PackageDTO orderedPackage = packageClient.getPackageById(order.getPackageId());
+                if (orderedPackage != null) {
+                    LocalDateTime expiryDate = order.getCreateTime().plusDays(orderedPackage.getValidDays());
+                    if (now.isBefore(expiryDate)) {
+                        return EligibilityResponse.deny("存在有效订阅", packageInfo);
+                    }
+                }
+            }
+        }
+
+        // 7. Check purchase count limit
+        long paidCount = orderMap.values().stream()
+                .filter(o -> o.getUserId().equals(userId) && o.getStatus().equals(1))
+                .count();
+        if (paidCount >= eligibilityConfig.getMaxPurchasesPerUser()) {
+            return EligibilityResponse.deny("超过购买次数限制", packageInfo);
+        }
+
+        return EligibilityResponse.allow(packageInfo);
     }
 
 }
